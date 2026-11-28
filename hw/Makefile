@@ -346,7 +346,7 @@ VISUALS_DETAIL_CROP ?= 50,24,102,76
 VISUALS_ROUTING_CROP ?= 0,0,119.49,119.49
 VISUALS_TILE_CROP ?= 30,25,115,72.81
 # The plates of the 3D view: the whole square die, square, transparent so they stack.
-VISUALS_STACK_CROP ?= 0,0,119.49,119.49
+VISUALS_STACK_CROP ?= 50,30,110,90
 VISUALS_STACK_SIZE ?= 1200
 VISUALS_STACK_LAYERS ?= 67 68 69 70 71 72
 VISUALS_RUN = uv run --python 3.11 --with gdstk --with matplotlib python visuals/render_gds.py
