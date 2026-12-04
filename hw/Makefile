@@ -54,6 +54,9 @@ YOSYS ?= yosys
 BOARD ?= lp384
 # Design built for a board that carries more than one. The LP384 case ignores it.
 DESIGN ?= bringup
+# 1 builds only the simulation netlist for the LP384 channel; the default 0 also
+# writes the timing report, the bitstream, and the recovery record.
+NETLIST_ONLY ?= 0
 
 # The board verification reads pins through the iCELink, so it takes the
 # icesprog built from the icesugar repository rather than a vendored copy.
@@ -256,7 +259,7 @@ sim-dist-golden: golden-export $(DIST_RTL) $(RTL) $(DIST_TB) | $(OBJ_DIR)
 	@cd rtl && ../$(OBJ_DIR)/tb_dist_golden
 
 pnr:
-	@bash synth/yosys/run_pnr.sh $(BOARD) $(DESIGN)
+	@NETLIST_ONLY=$(NETLIST_ONLY) bash synth/yosys/run_pnr.sh $(BOARD) $(DESIGN)
 
 # Needs a programmed verify image and the icesprog built from the icesugar
 # repository; neither is a build dependency, so this target is not in check.
@@ -290,7 +293,7 @@ sim-pnr: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 # channel runs the placed-and-routed netlist from nextpnr's JSON, one step
 # before packing. run_pnr.sh drops the pad cells, which carry no logic.
 sim-pnr-lp384: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
-	@$(MAKE) --no-print-directory pnr BOARD=lp384
+	@$(MAKE) --no-print-directory pnr BOARD=lp384 NETLIST_ONLY=1
 	@echo "--- verilator: tb_demo (placed-and-routed netlist) ---"
 	@$(VERILATE_DEMO) -DASC_CHECK $(ASC_LINT) $(PLACED) $(PLACED_CELLS) $(DEMO_TB) $(DEMO_RTL) $(RTL) -o tb_demo_placed \
 		> $(OBJ_DIR)/build_tb_demo_placed.log 2> $(OBJ_DIR)/build_tb_demo_placed.err \
@@ -391,7 +394,11 @@ visuals-print:
 	$(VISUALS_RUN) --gds $(VISUALS_GDS) --out $(VISUALS_OUT)/print --name gds-routing \
 		--crop die --size 2400 --layers 68,69,70 --palette mono --merge --frame --svg
 
-# The targets share synth/yosys/out, so this list runs serially; do not pass -j.
+# The targets share obj_dir and synth/yosys/out, so a parallel make would race
+# on files they all write. Enforce serial execution.
+.NOTPARALLEL:
+
+# The list is serial for the same reason.
 check: sim sim-golden sim-pipe sim-anchor sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-pnr sim-pnr-lp384 golden-check gatesim gatesim-compose gatesim-dist equiv synth
 
 coverage: check coverage-summary
@@ -408,4 +415,5 @@ coverage-summary:
 	@echo "coverage: the demo top agrees with the UP5K bitstream and the LP384 placed netlist over all 65,536 code points each"
 
 clean:
-	rm -rf $(OBJ_DIR) synth/yosys/out synth/yosys/reports $(GOLDEN) rtl/trace.vcd rtl/trace_demo.vcd
+	rm -rf $(OBJ_DIR) synth/yosys/out $(GOLDEN) rtl/trace.vcd rtl/trace_demo.vcd
+	rm -f synth/yosys/reports/*.log synth/yosys/reports/*/*.log

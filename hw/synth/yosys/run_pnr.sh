@@ -43,6 +43,7 @@ DESIGN="${2:-bringup}"
 NAME=""
 REPORT="${DESIGN}"
 BOARDS="../../boards"
+NETLIST_ONLY="${NETLIST_ONLY:-0}"
 
 mkdir -p reports out
 
@@ -51,6 +52,12 @@ lp384)
     D=out/lp384
     R=reports/lp384
     mkdir -p "$D" "$R"
+
+    NEXTPNR_HELP="$(nextpnr-ice40 --help 2>&1 || true)"
+    case "$NEXTPNR_HELP" in
+    *--write*) ;;
+    *) echo "nextpnr-ice40 has no --write: the LP384 placed-netlist channel needs 0.6 or newer" >&2; exit 1 ;;
+    esac
 
     echo "--- yosys: demo top synthesis (iCE40) ---"
     yosys -q -s synth_demo.ys
@@ -62,50 +69,6 @@ lp384)
         --asc "$D/tagma_demo_top.asc" \
         --write "$D/tagma_demo_top_placed.json" \
         --freq 12 --timing-allow-fail 2>&1 | tee "$R/pnr.log" | tail -20
-
-    echo "--- icetime: timing report ---"
-    icetime -d lp384 -t "$D/tagma_demo_top.asc" 2>&1 | tee "$R/icetime.txt"
-
-    echo "--- icepack: bitstream ---"
-    icepack "$D/tagma_demo_top.asc" "$D/tagma_demo_top.bin"
-
-    echo "--- icebox_vlog: recover the placed-and-routed logic (record only) ---"
-    # The recovery is known not to simulate on this part, and the placed-netlist
-    # channel below does not read it. A failure here is reported and skipped.
-    if ! (
-        set -e
-        icebox_vlog -c -p "$BOARDS/lp384/tagma_demo.pcf" -n tagma_demo_top_postpnr \
-            "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.raw.v"
-
-        # The die exposes IO tiles the CM49 package does not bond out; icebox_vlog
-        # lists them as io_* ports and also drives them as regs, which is not valid
-        # Verilog. Drop the unbonded names from the port list and keep the regs.
-        python3 - "$D" <<'PY'
-import re
-import sys
-
-d = sys.argv[1]
-raw = d + '/tagma_demo_top_postpnr.raw.v'
-out = d + '/tagma_demo_top_postpnr.v'
-lines = open(raw).read().splitlines()
-for index, line in enumerate(lines):
-    if line.startswith('module tagma_demo_top_postpnr'):
-        line = re.sub(r'\b(?:input|output|inout)\s+io_\d+_\d+_\d+\s*,\s*', '', line)
-        line = re.sub(r',\s*(?:input|output|inout)\s+io_\d+_\d+_\d+\b', '', line)
-        lines[index] = line
-        break
-
-text = '\n'.join(lines)
-names = set(re.findall(r'\bio_\d+_\d+_\d+\b', text))
-declared = set(re.findall(r'\breg\s+(io_\d+_\d+_\d+)\b', text))
-for name in sorted(names - declared):
-    lines.insert(index + 1, f'reg {name} = 0;')
-
-open(out, 'w').write('\n'.join(lines) + '\n')
-PY
-    ); then
-        echo "icebox_vlog recovery failed; the placed netlist below does not use it" >&2
-    fi
 
     echo "--- yosys: the placed-and-routed netlist for simulation ---"
     yosys -q -p "read_json $D/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr $D/tagma_demo_top_placed_raw.v"
@@ -270,6 +233,63 @@ header = '// Derived from ' + model + ': the cells this netlist instantiates.\n'
 open(d + '/cells_sim_2state.v', 'w').write(header + body + '\n')
 print('cell model: %s, %d z fallbacks replaced' % (' '.join(sorted(wanted)), count))
 PY
+
+    # The channel itself needs only the netlist and the cell model; the timing
+    # report, the bitstream, and the recovery record are the boundary artifacts
+    # and are produced by the default run of `make pnr`.
+    if [ "$NETLIST_ONLY" = 1 ]; then
+        # A netlist-only run did not build the bitstream or the recovery, so a
+        # file left by an earlier full run would look current beside it.
+        rm -f "$D/tagma_demo_top.bin" "$D/tagma_demo_top_postpnr.v" "$D/tagma_demo_top_postpnr.raw.v"
+        echo "netlist:   $D/tagma_demo_top_placed.v"
+        echo "cells:     $D/cells_sim_2state.v"
+        exit 0
+    fi
+
+    echo "--- icetime: timing report ---"
+    icetime -d lp384 -t "$D/tagma_demo_top.asc" 2>&1 | tee "$R/icetime.txt"
+
+    echo "--- icepack: bitstream ---"
+    icepack "$D/tagma_demo_top.asc" "$D/tagma_demo_top.bin"
+
+    echo "--- icebox_vlog: recover the placed-and-routed logic (record only) ---"
+    # The recovery is known not to simulate on this part, and the placed-netlist
+    # channel above does not read it. A failure here is reported and skipped.
+    rm -f "$D/tagma_demo_top_postpnr.v" "$D/tagma_demo_top_postpnr.raw.v"
+    if ! (
+        set -e
+        icebox_vlog -c -p "$BOARDS/lp384/tagma_demo.pcf" -n tagma_demo_top_postpnr \
+            "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.raw.v"
+
+        # The die exposes IO tiles the CM49 package does not bond out; icebox_vlog
+        # lists them as io_* ports and also drives them as regs, which is not valid
+        # Verilog. Drop the unbonded names from the port list and keep the regs.
+        python3 - "$D" <<'PY'
+import re
+import sys
+
+d = sys.argv[1]
+raw = d + '/tagma_demo_top_postpnr.raw.v'
+out = d + '/tagma_demo_top_postpnr.v'
+lines = open(raw).read().splitlines()
+for index, line in enumerate(lines):
+    if line.startswith('module tagma_demo_top_postpnr'):
+        line = re.sub(r'\b(?:input|output|inout)\s+io_\d+_\d+_\d+\s*,\s*', '', line)
+        line = re.sub(r',\s*(?:input|output|inout)\s+io_\d+_\d+_\d+\b', '', line)
+        lines[index] = line
+        break
+
+text = '\n'.join(lines)
+names = set(re.findall(r'\bio_\d+_\d+_\d+\b', text))
+declared = set(re.findall(r'\breg\s+(io_\d+_\d+_\d+)\b', text))
+for name in sorted(names - declared):
+    lines.insert(index + 1, f'reg {name} = 0;')
+
+open(out, 'w').write('\n'.join(lines) + '\n')
+PY
+    ); then
+        echo "icebox_vlog recovery failed; the placed netlist does not use it" >&2
+    fi
 
     echo "bitstream: $D/tagma_demo_top.bin"
     echo "timing:    $R/icetime.txt"
