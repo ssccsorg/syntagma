@@ -50,8 +50,8 @@ YOSYS ?= yosys
 
 # Hardware target for pnr. The constraint format and the whole toolchain differ
 # per board, so the flow is selected by name inside synth/yosys/run_pnr.sh.
-BOARD ?= upduino31
-# Design built for a board that carries more than one. The Upduino case ignores it.
+BOARD ?= lp384
+# Design built for a board that carries more than one. The LP384 case ignores it.
 DESIGN ?= bringup
 
 # The board verification reads pins through the iCELink, so it takes the
@@ -117,7 +117,7 @@ ANCHOR_LINT = -Wno-fatal
 # which is how the first version of this target broke the hw job. The
 # functional check is the comparison against the RTL, and the RTL keeps its
 # full lint in sim-demo.
-ASC_LINT = -Wno-UNUSEDSIGNAL -Wno-TIMESCALEMOD -Wno-fatal
+ASC_LINT = -Wno-IMPLICIT -Wno-PINMISSING -Wno-UNUSEDSIGNAL -Wno-TIMESCALEMOD -Wno-fatal
 
 # Verilator redirects its build log into the object dir, which is a
 # generated (gitignored) directory: ensure it exists before any sim target
@@ -269,8 +269,8 @@ sim-demo: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@rm -f $(OBJ_DIR)/build_tb_demo.err
 	@./$(OBJ_DIR)/tb_demo
 
-# The recovered netlist comes from icebox_vlog, so this channel is the iCE40
-# board and builds it explicitly regardless of BOARD.
+# The recovered netlist comes from icebox_vlog. The LP384 recovery is not yet
+# simulatable with the current tool, so this channel builds the UP5K.
 sim-pnr: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@$(MAKE) --no-print-directory pnr BOARD=upduino31
 	@echo "--- verilator: tb_demo (placed-and-routed bitstream) ---"

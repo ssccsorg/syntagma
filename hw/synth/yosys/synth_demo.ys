@@ -10,8 +10,8 @@
 #
 # iCE40 synthesis of the Tagma decoder demo top module.
 #
-# Produces the JSON netlist for nextpnr-ice40 (run_pnr.sh) targeting the
-# Upduino 3.1 (iCE40UP5K-SG48).
+# Produces the JSON netlist for nextpnr-ice40 (run_pnr.sh). The default
+# placement target is the iCE40 LP384 (CM49); the flow is device-independent.
 
 read_verilog -sv ../../rtl/tagma_decoder.v
 read_verilog -sv ../../rtl/demo/tagma_demo_top.v

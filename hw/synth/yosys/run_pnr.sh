@@ -14,6 +14,7 @@
 # a complete flow and neither branch reads the other board's constraints.
 #
 #   board          design        synthesis      place and route    packing
+#   lp384          tagma_demo    synth_ice40    nextpnr-ice40      icepack
 #   upduino31      tagma_demo    synth_ice40    nextpnr-ice40      icepack
 #   icesugar_pro   bringup       synth_ecp5     nextpnr-ecp5       ecppack
 #   icesugar_pro   tagma_demo    synth_ecp5     nextpnr-ecp5       ecppack
@@ -32,12 +33,12 @@
 #         $(brew --prefix)/share/icebox
 #
 # Usage:
-#   ./run_pnr.sh [upduino31|icesugar_pro] [bringup|tagma_demo|stream|stream_check|verify|volume|anchor]
+#   ./run_pnr.sh [lp384|upduino31|icesugar_pro] [bringup|tagma_demo|stream|stream_check|verify|volume|anchor]
 
 set -euo pipefail
 cd "$(dirname "$0")"
 
-BOARD="${1:-upduino31}"
+BOARD="${1:-lp384}"
 DESIGN="${2:-bringup}"
 NAME=""
 REPORT="${DESIGN}"
@@ -46,6 +47,57 @@ BOARDS="../../boards"
 mkdir -p reports out
 
 case "$BOARD" in
+lp384)
+    echo "--- yosys: demo top synthesis (iCE40) ---"
+    yosys -q -s synth_demo.ys
+
+    echo "--- nextpnr-ice40: place and route (LP384 CM49) ---"
+    nextpnr-ice40 --lp384 --package cm49 \
+        --json out/tagma_demo_top.json \
+        --pcf "$BOARDS/lp384/tagma_demo.pcf" \
+        --asc out/tagma_demo_top.asc \
+        --freq 12 --timing-allow-fail 2>&1 | tee reports/pnr.log | tail -20
+
+    echo "--- icetime: timing report ---"
+    icetime -d lp384 -t out/tagma_demo_top.asc 2>&1 | tee reports/icetime.txt
+
+    echo "--- icepack: bitstream ---"
+    icepack out/tagma_demo_top.asc out/tagma_demo_top.bin
+
+    echo "--- icebox_vlog: recover the placed-and-routed logic for simulation ---"
+    icebox_vlog -c -p "$BOARDS/lp384/tagma_demo.pcf" -n tagma_demo_top_postpnr \
+        out/tagma_demo_top.asc > out/tagma_demo_top_postpnr.raw.v
+
+    # The die exposes IO tiles the CM49 package does not bond out; icebox_vlog
+    # lists them as io_* ports and also drives them as regs, which is not valid
+    # Verilog. Drop the unbonded names from the port list and keep the regs.
+    python3 - <<'PY'
+import re
+
+raw = 'out/tagma_demo_top_postpnr.raw.v'
+out = 'out/tagma_demo_top_postpnr.v'
+lines = open(raw).read().splitlines()
+for index, line in enumerate(lines):
+    if line.startswith('module tagma_demo_top_postpnr'):
+        line = re.sub(r'\b(?:input|output|inout)\s+io_\d+_\d+_\d+\s*,\s*', '', line)
+        line = re.sub(r',\s*(?:input|output|inout)\s+io_\d+_\d+_\d+\b', '', line)
+        lines[index] = line
+        break
+
+text = '\n'.join(lines)
+names = set(re.findall(r'\bio_\d+_\d+_\d+\b', text))
+declared = set(re.findall(r'\breg\s+(io_\d+_\d+_\d+)\b', text))
+for name in sorted(names - declared):
+    lines.insert(index + 1, f'reg {name} = 0;')
+
+open(out, 'w').write('\n'.join(lines) + '\n')
+PY
+
+    echo "bitstream: out/tagma_demo_top.bin"
+    echo "timing:    reports/icetime.txt"
+    echo "recovered: out/tagma_demo_top_postpnr.v"
+    ;;
+
 upduino31)
     echo "--- yosys: demo top synthesis (iCE40) ---"
     yosys -q -s synth_demo.ys
