@@ -188,22 +188,66 @@ print('pads abstracted: %d, cells bound: %d' % (len(links), bound))
 PY
 
     # The cell model reads its inputs with ===, which Verilator refuses on a
-    # module port. The netlist drives every input, so the z fallbacks are dead.
+    # module port. Only the cells the netlist instantiates are kept: the model
+    # also carries RAM primitives whose syntax older Verilator rejects, and the
+    # netlist does not use them. The netlist drives every kept input, so the z
+    # fallbacks are dead.
     python3 - "$D" <<'PY'
+import os
 import re
+import shutil
 import subprocess
 import sys
 
 d = sys.argv[1]
-src = subprocess.check_output(['yosys-config', '--datdir'], text=True).strip()
-src += '/ice40/cells_sim.v'
-text = open(src).read()
-text, count = re.subn(r"\((\w+) === 1'bz\) \? 1'b[01] : \1", r'\1', text)
-if count == 0:
-    sys.exit('no z fallback in ' + src + ': the cell model changed shape')
-header = '// Derived from ' + src + ' for the placed-netlist channel.\n'
-open(d + '/cells_sim_2state.v', 'w').write(header + text)
-print('cell model: %d z fallbacks replaced' % count)
+
+# Ubuntu's yosys package ships the data directory without yosys-config, so the
+# lookup falls back to the layout both Homebrew and Debian install.
+def datadir():
+    try:
+        return subprocess.check_output(['yosys-config', '--datdir'], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    yosys = shutil.which('yosys')
+    if yosys is None:
+        sys.exit('cannot locate yosys')
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(yosys)), '..', 'share', 'yosys'))
+
+model = os.path.join(datadir(), 'ice40', 'cells_sim.v')
+if not os.path.exists(model):
+    sys.exit('no ice40 cell model at ' + model)
+text = open(model).read()
+
+blocks = {}
+for match in re.finditer(r'^module\s+(\w+)\b', text, re.M):
+    end = re.search(r'^endmodule\b', text[match.start():], re.M)
+    if end is None:
+        sys.exit('unterminated module ' + match.group(1) + ' in ' + model)
+    blocks[match.group(1)] = text[match.start():match.start() + end.end()]
+
+instance = re.compile(r'^\s*([A-Za-z_]\w*)\s*(?:#\s*\(|\w+\s*\()', re.M)
+keywords = {'module', 'input', 'output', 'inout', 'wire', 'reg', 'assign', 'endmodule'}
+
+def instantiates(source):
+    return {name for name in instance.findall(source) if name not in keywords}
+
+wanted = set()
+queue = instantiates(open(d + '/tagma_demo_top_placed.v').read())
+while queue:
+    name = queue.pop()
+    if name in wanted or name not in blocks:
+        continue
+    wanted.add(name)
+    queue |= instantiates(blocks[name])
+
+if not wanted:
+    sys.exit('no cell module matched the netlist in ' + d)
+
+body = '\n\n'.join(blocks[name] for name in sorted(wanted))
+body, count = re.subn(r"\((\w+) === 1'bz\) \? 1'b[01] : \1", r'\1', body)
+header = '// Derived from ' + model + ': the cells this netlist instantiates.\n'
+open(d + '/cells_sim_2state.v', 'w').write(header + body + '\n')
+print('cell model: %s, %d z fallbacks replaced' % (' '.join(sorted(wanted)), count))
 PY
 
     echo "bitstream: $D/tagma_demo_top.bin"
