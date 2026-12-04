@@ -76,7 +76,8 @@ DEMO_TB  = rtl/demo/tagma_demo_top_tb.v
 # Recovered from the placed-and-routed .asc by run_pnr.sh (icebox_vlog).
 ASC      = synth/yosys/out/tagma_demo_top_postpnr.v
 PLACED   = synth/yosys/out/tagma_demo_top_placed.v
-YOSYS_ICE40_CELLS ?= $(shell yosys-config --datdir)/ice40/cells_sim.v
+# Derived from the installed ice40 cell model, with its z fallbacks removed.
+PLACED_CELLS = synth/yosys/out/cells_sim_2state.v
 
 OBJ_DIR = obj_dir
 GOLDEN  = rtl/golden_anchors.hex
@@ -284,13 +285,13 @@ sim-pnr: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@rm -f $(OBJ_DIR)/build_tb_demo_asc.err
 	@./$(OBJ_DIR)/tb_demo_asc
 
-# The LP384 bitstream recovery is not simulatable with icebox_vlog yet. This
-# channel simulates the placed-and-routed netlist instead, one step before the
-# bitstream packing; the UP5K `sim-pnr` keeps the bitstream claim.
+# The LP384 bitstream recovery is not simulatable with icebox_vlog yet, so this
+# channel runs the placed-and-routed netlist from nextpnr's JSON, one step
+# before packing. run_pnr.sh drops the pad cells, which carry no logic.
 sim-pnr-lp384: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@$(MAKE) --no-print-directory pnr BOARD=lp384
 	@echo "--- verilator: tb_demo (placed-and-routed netlist) ---"
-	@$(VERILATE_DEMO) -DASC_CHECK $(ASC_LINT) $(PLACED) $(YOSYS_ICE40_CELLS) $(DEMO_TB) $(DEMO_RTL) $(RTL) -o tb_demo_placed \
+	@$(VERILATE_DEMO) -DASC_CHECK $(ASC_LINT) $(PLACED) $(PLACED_CELLS) $(DEMO_TB) $(DEMO_RTL) $(RTL) -o tb_demo_placed \
 		> $(OBJ_DIR)/build_tb_demo_placed.log 2> $(OBJ_DIR)/build_tb_demo_placed.err \
 		|| { echo "verilator build failed:"; cat $(OBJ_DIR)/build_tb_demo_placed.log $(OBJ_DIR)/build_tb_demo_placed.err; exit 1; }
 	@if test -s $(OBJ_DIR)/build_tb_demo_placed.err; then echo "verilator warnings:"; cat $(OBJ_DIR)/build_tb_demo_placed.err; fi
@@ -389,7 +390,8 @@ visuals-print:
 	$(VISUALS_RUN) --gds $(VISUALS_GDS) --out $(VISUALS_OUT)/print --name gds-routing \
 		--crop die --size 2400 --layers 68,69,70 --palette mono --merge --frame --svg
 
-check: sim sim-golden sim-pipe sim-anchor sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-pnr golden-check gatesim gatesim-compose gatesim-dist equiv synth
+# The targets share synth/yosys/out, so this list runs serially; do not pass -j.
+check: sim sim-golden sim-pipe sim-anchor sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-pnr sim-pnr-lp384 golden-check gatesim gatesim-compose gatesim-dist equiv synth
 
 coverage: check coverage-summary
 

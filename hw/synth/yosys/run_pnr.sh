@@ -60,7 +60,7 @@ lp384)
         --freq 12 --timing-allow-fail 2>&1 | tee reports/pnr.log | tail -20
 
     echo "--- icetime: timing report ---"
-    icetime -d lp384 -t out/tagma_demo_top.asc 2>&1 | tee reports/icetime.txt
+    icetime -d lp384 -t out/tagma_demo_top.asc 2>&1 | tee reports/icetime_lp384.txt
 
     echo "--- icepack: bitstream ---"
     icepack out/tagma_demo_top.asc out/tagma_demo_top.bin
@@ -95,10 +95,111 @@ open(out, 'w').write('\n'.join(lines) + '\n')
 PY
 
     echo "--- yosys: the placed-and-routed netlist for simulation ---"
-    yosys -q -p "read_json out/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr out/tagma_demo_top_placed.v"
+    yosys -q -p "read_json out/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr out/tagma_demo_top_placed_raw.v"
+
+    # SB_IO is an inout cell, so a pad wired to a top-level input reads as a
+    # driver on that input and Verilator refuses the netlist. The pad layer is
+    # not logic: each cell is replaced by the wire between the pad and the
+    # fabric side, which is what the IO tile does for a PIN_TYPE it holds
+    # constant.
+    #
+    # ICESTORM_LC reads its inputs with `=== 1'bz`, and Verilator rejects a z
+    # that reaches a port, which is what an open input becomes. Each open input
+    # is bound to the value the cell substitutes for z itself.
+    python3 - <<'PY'
+import re
+import sys
+
+raw = 'out/tagma_demo_top_placed_raw.v'
+out = 'out/tagma_demo_top_placed.v'
+lines = open(raw).read().splitlines()
+
+LC_PULL = {
+    'I0': "1'b0", 'I1': "1'b0", 'I2': "1'b0", 'I3': "1'b0",
+    'CIN': "1'b0", 'CLK': "1'b0", 'CEN': "1'b1", 'SR': "1'b0",
+}
+
+kept = []
+links = []
+bound = 0
+index = 0
+while index < len(lines):
+    head = lines[index].strip()
+    if head not in ('SB_IO #(', 'ICESTORM_LC #('):
+        kept.append(lines[index])
+        index += 1
+        continue
+
+    block = []
+    while index < len(lines):
+        block.append(lines[index])
+        index += 1
+        if block[-1].strip() == ');':
+            break
+    else:
+        sys.exit('unterminated %s instance in %s' % (head, raw))
+
+    body = '\n'.join(block)
+    if head == 'ICESTORM_LC #(':
+        wired = set(re.findall(r'\.(\w+)\(', body))
+        missing = [(name, value) for name, value in LC_PULL.items() if name not in wired]
+        if missing:
+            close = len(block) - 1
+            last = close - 1
+            if not block[last].rstrip().endswith((',', '(')):
+                block[last] = block[last].rstrip() + ','
+            for offset, (name, value) in enumerate(missing):
+                comma = ',' if offset < len(missing) - 1 else ''
+                block.insert(close + offset, '    .%s(%s)%s' % (name, value, comma))
+            bound += 1
+        kept.extend(block)
+        continue
+
+    pin = re.search(r'\.PACKAGE_PIN\(([^)]*)\)', body)
+    d_in = re.search(r'\.D_IN_0\(([^)]*)\)', body)
+    d_out = re.search(r'\.D_OUT_0\(([^)]*)\)', body)
+    if pin is None or (d_in is None) == (d_out is None):
+        sys.exit('unexpected SB_IO instance in ' + raw + ':\n' + body)
+
+    pad = pin.group(1).strip()
+
+    def net(group):
+        # An escaped identifier ends at whitespace, and yosys writes the
+        # terminating space itself; stripping it merges the next token.
+        name = group.group(1).strip()
+        return name + ' ' if name.startswith('\\') else name
+
+    if d_in is not None:
+        links.append('  assign %s = %s;' % (net(d_in), pad))
+    else:
+        links.append('  assign %s = %s;' % (pad, net(d_out)))
+
+end = max(i for i, line in enumerate(kept) if line.strip() == 'endmodule')
+kept[end:end] = links
+open(out, 'w').write('\n'.join(kept) + '\n')
+print('pads abstracted: %d, cells bound: %d' % (len(links), bound))
+PY
+
+    # The cell model reads its inputs with ===, which Verilator refuses on a
+    # module port. The netlist drives every input, so the z fallbacks are dead.
+    python3 - <<'PY'
+import re
+import subprocess
+import sys
+
+src = subprocess.check_output(['yosys-config', '--datdir'], text=True).strip()
+src += '/ice40/cells_sim.v'
+text = open(src).read()
+text, count = re.subn(r"\((\w+) === 1'bz\) \? 1'b[01] : \1", r'\1', text)
+if count == 0:
+    sys.exit('no z fallback in ' + src + ': the cell model changed shape')
+header = '// Derived from ' + src + ' for the placed-netlist channel.\n'
+open('out/cells_sim_2state.v', 'w').write(header + text)
+print('cell model: %d z fallbacks replaced' % count)
+PY
 
     echo "bitstream: out/tagma_demo_top.bin"
-    echo "timing:    reports/icetime.txt"
+    echo "timing:    reports/icetime_lp384.txt"
     echo "recovered: out/tagma_demo_top_postpnr.v"
     echo "placed:    out/tagma_demo_top_placed.v"
     ;;

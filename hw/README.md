@@ -23,7 +23,7 @@ This tree turns the "~300 gates, 1 cycle" claim into verifiable artifacts: an ex
 | `rtl/demo/tagma_demo_top_tb.v` demo top, axes on the 11,172 valid syllables and the validity LED on all 65,536 code points | Implemented, passing |
 | Bitstream channel: the placed-and-routed design recovered with `icebox_vlog` and compared against the RTL over all 65,536 code points (`make sim-pnr`) | Implemented, passing on the UP5K; the LP384 recovery declares its output ports as inputs, so the same check does not run on the LP384 |
 | FPGA demo top + Upduino 3.1 PCF + PnR flow | Implemented, bitstream, 16.79 MHz Fmax |
-| FPGA demo top on the iCE40 LP384 (CM49), the smallest part | Implemented, 255 of 384 logic cells (66%), 31.10 MHz at the 12 MHz constraint; the bitstream recovery is not simulatable, and the placed-netlist channel is blocked by the SB_IO pad ports in the Verilator build |
+| FPGA demo top on the iCE40 LP384 (CM49), the smallest part | Implemented, 255 of 384 logic cells (66%), 31.10 MHz at the 12 MHz constraint; the bitstream recovery is not simulatable, while the placed netlist matches the RTL over all 65,536 code points |
 | iCESugar-Pro v1.3 (ECP5) bring-up bitstream | Implemented, programs over the module iCELink, 344 MHz Fmax |
 | iCESugar-Pro v1.3 (ECP5) tagma demo bitstream | Implemented, 33 IO, 22.28 ns worst path at 25 MHz, needs external wiring |
 | Streaming decoder, four stages, one code point per clock | Implemented, `make sim-pipe` passes over four sweeps, 148.77 MHz register to register on the ECP5, ceiling set by the multiplier |
@@ -101,7 +101,7 @@ Each target answers a different question, and the numbers they produce are in th
 | `make sim-store`, `make sim-compose`, `make sim-dist` | the segment store, the composer, and the distance unit over their input spaces |
 | `make sim-demo` | the board top: the axes on the valid syllables, the validity bit on all 65,536 code points |
 | `make sim-pnr` | the placed-and-routed logic recovered with `icebox_vlog` on the UP5K, against the RTL over all 65,536 code points |
-| `make sim-pnr-lp384` | the LP384 placed-and-routed netlist against the RTL over all 65,536 code points; the Verilator build is blocked by the SB_IO pad ports |
+| `make sim-pnr-lp384` | the LP384 placed-and-routed netlist against the RTL over all 65,536 code points |
 | `make gatesim`, `make equiv` | the synthesized netlist against the anchors, and the RTL against the netlist |
 | `make synth`, `make report` | Yosys and OpenROAD synthesis, writing the committed reports |
 | `make pnr BOARD=<board>` | place and route for one board from the same RTL |
@@ -109,7 +109,7 @@ Each target answers a different question, and the numbers they produce are in th
 
 `make check` runs every row except `pnr`, `board-verify`, and `report`, which need a board or a standard cell library.
 
-`make check` needs Verilator, Yosys, and the iCE40 tools (`nextpnr-ice40`, `icepack`, `icetime`, `icebox_vlog`). `run.sh` skips the gate and names the missing tool when one is absent. The LP384 placement runs with `make pnr`; its recovered netlist does not simulate yet, so `make check` keeps the UP5K bitstream channel.
+`make check` needs Verilator, Yosys, and the iCE40 tools (`nextpnr-ice40`, `icepack`, `icetime`, `icebox_vlog`). `run.sh` skips the gate and names the missing tool when one is absent. The LP384 bitstream recovery does not simulate yet, so that board's channel runs the placed netlist, one step before packing, and the UP5K keeps the bitstream claim.
 
 ## License
 
