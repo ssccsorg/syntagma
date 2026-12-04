@@ -75,6 +75,8 @@ DEMO_RTL = rtl/demo/tagma_demo_top.v
 DEMO_TB  = rtl/demo/tagma_demo_top_tb.v
 # Recovered from the placed-and-routed .asc by run_pnr.sh (icebox_vlog).
 ASC      = synth/yosys/out/tagma_demo_top_postpnr.v
+PLACED   = synth/yosys/out/tagma_demo_top_placed.v
+YOSYS_ICE40_CELLS ?= $(shell yosys-config --datdir)/ice40/cells_sim.v
 
 OBJ_DIR = obj_dir
 GOLDEN  = rtl/golden_anchors.hex
@@ -125,7 +127,7 @@ ASC_LINT = -Wno-IMPLICIT -Wno-PINMISSING -Wno-UNUSEDSIGNAL -Wno-TIMESCALEMOD -Wn
 $(OBJ_DIR):
 	mkdir -p $@
 
-.PHONY: all sim sim-golden sim-pipe sim-trace sim-trace-demo sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-anchor anchor-fixtures sim-pnr pnr board-verify golden-export golden-check gatesim gatesim-compose gatesim-dist equiv synth coverage coverage-summary report visuals visuals-stack check clean
+.PHONY: all sim sim-golden sim-pipe sim-trace sim-trace-demo sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-anchor anchor-fixtures sim-pnr sim-pnr-lp384 pnr board-verify golden-export golden-check gatesim gatesim-compose gatesim-dist equiv synth coverage coverage-summary report visuals visuals-stack check clean
 
 all: check
 
@@ -281,6 +283,20 @@ sim-pnr: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@tail -3 $(OBJ_DIR)/build_tb_demo_asc.log
 	@rm -f $(OBJ_DIR)/build_tb_demo_asc.err
 	@./$(OBJ_DIR)/tb_demo_asc
+
+# The LP384 bitstream recovery is not simulatable with icebox_vlog yet. This
+# channel simulates the placed-and-routed netlist instead, one step before the
+# bitstream packing; the UP5K `sim-pnr` keeps the bitstream claim.
+sim-pnr-lp384: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
+	@$(MAKE) --no-print-directory pnr BOARD=lp384
+	@echo "--- verilator: tb_demo (placed-and-routed netlist) ---"
+	@$(VERILATE_DEMO) -DASC_CHECK $(ASC_LINT) $(PLACED) $(YOSYS_ICE40_CELLS) $(DEMO_TB) $(DEMO_RTL) $(RTL) -o tb_demo_placed \
+		> $(OBJ_DIR)/build_tb_demo_placed.log 2> $(OBJ_DIR)/build_tb_demo_placed.err \
+		|| { echo "verilator build failed:"; cat $(OBJ_DIR)/build_tb_demo_placed.log $(OBJ_DIR)/build_tb_demo_placed.err; exit 1; }
+	@if test -s $(OBJ_DIR)/build_tb_demo_placed.err; then echo "verilator warnings:"; cat $(OBJ_DIR)/build_tb_demo_placed.err; fi
+	@tail -3 $(OBJ_DIR)/build_tb_demo_placed.log
+	@rm -f $(OBJ_DIR)/build_tb_demo_placed.err
+	@./$(OBJ_DIR)/tb_demo_placed
 
 golden-export:
 	@echo "--- golden export: tagma_core -> golden_anchors.hex ---"

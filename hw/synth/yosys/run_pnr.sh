@@ -56,6 +56,7 @@ lp384)
         --json out/tagma_demo_top.json \
         --pcf "$BOARDS/lp384/tagma_demo.pcf" \
         --asc out/tagma_demo_top.asc \
+        --write out/tagma_demo_top_placed.json \
         --freq 12 --timing-allow-fail 2>&1 | tee reports/pnr.log | tail -20
 
     echo "--- icetime: timing report ---"
@@ -93,9 +94,13 @@ for name in sorted(names - declared):
 open(out, 'w').write('\n'.join(lines) + '\n')
 PY
 
+    echo "--- yosys: the placed-and-routed netlist for simulation ---"
+    yosys -q -p "read_json out/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr out/tagma_demo_top_placed.v"
+
     echo "bitstream: out/tagma_demo_top.bin"
     echo "timing:    reports/icetime.txt"
     echo "recovered: out/tagma_demo_top_postpnr.v"
+    echo "placed:    out/tagma_demo_top_placed.v"
     ;;
 
 upduino31)
