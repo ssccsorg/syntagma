@@ -243,6 +243,10 @@ upduino31)
     ;;
 
 icesugar_pro)
+    D=out/icesugar_pro
+    R=reports/icesugar_pro
+    mkdir -p "$D" "$R"
+
     case "$DESIGN" in
     bringup)
         SRC="$BOARDS/icesugar_pro/bringup.v"
@@ -390,22 +394,22 @@ icesugar_pro)
     if [ -n "$PARAMS" ]; then
         YOSYS_SCRIPT="$YOSYS_SCRIPT; $PARAMS"
     fi
-    YOSYS_SCRIPT="$YOSYS_SCRIPT; synth_ecp5 -top $TOP -json out/$NAME.json"
+    YOSYS_SCRIPT="$YOSYS_SCRIPT; synth_ecp5 -top $TOP -json $D/$NAME.json"
     yosys -q -p "$YOSYS_SCRIPT"
 
     echo "--- nextpnr-ecp5: place and route ---"
     nextpnr-ecp5 --25k --package CABGA256 --speed 6 \
-        --json "out/$NAME.json" \
+        --json "$D/$NAME.json" \
         --lpf "$LPF" \
-        --textcfg "out/$NAME.config" \
-        --freq 25 2>&1 | tee "reports/pnr_${BOARD}_${REPORT}.log" | tail -20
+        --textcfg "$D/$NAME.config" \
+        --freq 25 2>&1 | tee "$R/pnr_${REPORT}.log" | tail -20
 
     echo "--- ecppack: bitstream ---"
-    ecppack "out/$NAME.config" "out/$NAME.bit"
+    ecppack "$D/$NAME.config" "$D/$NAME.bit"
 
-    echo "bitstream: out/$NAME.bit"
-    echo "config:    out/$NAME.config"
-    echo "timing:    reports/pnr_${BOARD}_${REPORT}.log"
+    echo "bitstream: $D/$NAME.bit"
+    echo "config:    $D/$NAME.config"
+    echo "timing:    $R/pnr_${REPORT}.log"
     ;;
 
 *)

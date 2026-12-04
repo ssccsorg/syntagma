@@ -68,7 +68,7 @@ Each board or placement target owns one directory under `boards/`, and `make pnr
 The Pro carries two debuggers when it sits in its Ext-Board: the module's iCELink and the Ext-Board's own DAPLink. Only the module's iCELink reaches the ECP5. It enumerates as `0x1d50:0x602b` with a volume named `iCELink`; the Ext-Board DAPLink enumerates as `0x0d28:0x0204` with `DAPLINK`, and its JTAG scan returns all ones. Programming writes the bitstream to flash:
 
 ```sh
-icesprog -w hw/synth/yosys/out/bringup.bit
+icesprog -w hw/synth/yosys/out/icesugar_pro/bringup.bit
 ```
 
 `icesprog` is built from `tools/src` in the icesugar repository. The SRAM path through the shipped `blink_sram.svf` fails its final status check on this board, so flash is the programming route.
