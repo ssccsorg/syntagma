@@ -74,10 +74,10 @@ DIST_TB  = rtl/tagma_dist_tb.v
 DEMO_RTL = rtl/demo/tagma_demo_top.v
 DEMO_TB  = rtl/demo/tagma_demo_top_tb.v
 # Recovered from the placed-and-routed .asc by run_pnr.sh (icebox_vlog).
-ASC      = synth/yosys/out/tagma_demo_top_postpnr.v
-PLACED   = synth/yosys/out/tagma_demo_top_placed.v
+ASC      = synth/yosys/out/upduino31/tagma_demo_top_postpnr.v
+PLACED   = synth/yosys/out/lp384/tagma_demo_top_placed.v
 # Derived from the installed ice40 cell model, with its z fallbacks removed.
-PLACED_CELLS = synth/yosys/out/cells_sim_2state.v
+PLACED_CELLS = synth/yosys/out/lp384/cells_sim_2state.v
 
 OBJ_DIR = obj_dir
 GOLDEN  = rtl/golden_anchors.hex

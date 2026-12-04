@@ -48,6 +48,10 @@ mkdir -p reports out
 
 case "$BOARD" in
 lp384)
+    D=out/lp384
+    R=reports/lp384
+    mkdir -p "$D" "$R"
+
     echo "--- yosys: demo top synthesis (iCE40) ---"
     yosys -q -s synth_demo.ys
 
@@ -55,28 +59,30 @@ lp384)
     nextpnr-ice40 --lp384 --package cm49 \
         --json out/tagma_demo_top.json \
         --pcf "$BOARDS/lp384/tagma_demo.pcf" \
-        --asc out/tagma_demo_top.asc \
-        --write out/tagma_demo_top_placed.json \
-        --freq 12 --timing-allow-fail 2>&1 | tee reports/pnr.log | tail -20
+        --asc "$D/tagma_demo_top.asc" \
+        --write "$D/tagma_demo_top_placed.json" \
+        --freq 12 --timing-allow-fail 2>&1 | tee "$R/pnr.log" | tail -20
 
     echo "--- icetime: timing report ---"
-    icetime -d lp384 -t out/tagma_demo_top.asc 2>&1 | tee reports/icetime_lp384.txt
+    icetime -d lp384 -t "$D/tagma_demo_top.asc" 2>&1 | tee "$R/icetime.txt"
 
     echo "--- icepack: bitstream ---"
-    icepack out/tagma_demo_top.asc out/tagma_demo_top.bin
+    icepack "$D/tagma_demo_top.asc" "$D/tagma_demo_top.bin"
 
     echo "--- icebox_vlog: recover the placed-and-routed logic for simulation ---"
     icebox_vlog -c -p "$BOARDS/lp384/tagma_demo.pcf" -n tagma_demo_top_postpnr \
-        out/tagma_demo_top.asc > out/tagma_demo_top_postpnr.raw.v
+        "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.raw.v"
 
     # The die exposes IO tiles the CM49 package does not bond out; icebox_vlog
     # lists them as io_* ports and also drives them as regs, which is not valid
     # Verilog. Drop the unbonded names from the port list and keep the regs.
-    python3 - <<'PY'
+    python3 - "$D" <<'PY'
 import re
+import sys
 
-raw = 'out/tagma_demo_top_postpnr.raw.v'
-out = 'out/tagma_demo_top_postpnr.v'
+d = sys.argv[1]
+raw = d + '/tagma_demo_top_postpnr.raw.v'
+out = d + '/tagma_demo_top_postpnr.v'
 lines = open(raw).read().splitlines()
 for index, line in enumerate(lines):
     if line.startswith('module tagma_demo_top_postpnr'):
@@ -95,7 +101,7 @@ open(out, 'w').write('\n'.join(lines) + '\n')
 PY
 
     echo "--- yosys: the placed-and-routed netlist for simulation ---"
-    yosys -q -p "read_json out/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr out/tagma_demo_top_placed_raw.v"
+    yosys -q -p "read_json $D/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr $D/tagma_demo_top_placed_raw.v"
 
     # SB_IO is an inout cell, so a pad wired to a top-level input reads as a
     # driver on that input and Verilator refuses the netlist. The pad layer is
@@ -106,12 +112,13 @@ PY
     # ICESTORM_LC reads its inputs with `=== 1'bz`, and Verilator rejects a z
     # that reaches a port, which is what an open input becomes. Each open input
     # is bound to the value the cell substitutes for z itself.
-    python3 - <<'PY'
+    python3 - "$D" <<'PY'
 import re
 import sys
 
-raw = 'out/tagma_demo_top_placed_raw.v'
-out = 'out/tagma_demo_top_placed.v'
+d = sys.argv[1]
+raw = d + '/tagma_demo_top_placed_raw.v'
+out = d + '/tagma_demo_top_placed.v'
 lines = open(raw).read().splitlines()
 
 LC_PULL = {
@@ -182,11 +189,12 @@ PY
 
     # The cell model reads its inputs with ===, which Verilator refuses on a
     # module port. The netlist drives every input, so the z fallbacks are dead.
-    python3 - <<'PY'
+    python3 - "$D" <<'PY'
 import re
 import subprocess
 import sys
 
+d = sys.argv[1]
 src = subprocess.check_output(['yosys-config', '--datdir'], text=True).strip()
 src += '/ice40/cells_sim.v'
 text = open(src).read()
@@ -194,17 +202,21 @@ text, count = re.subn(r"\((\w+) === 1'bz\) \? 1'b[01] : \1", r'\1', text)
 if count == 0:
     sys.exit('no z fallback in ' + src + ': the cell model changed shape')
 header = '// Derived from ' + src + ' for the placed-netlist channel.\n'
-open('out/cells_sim_2state.v', 'w').write(header + text)
+open(d + '/cells_sim_2state.v', 'w').write(header + text)
 print('cell model: %d z fallbacks replaced' % count)
 PY
 
-    echo "bitstream: out/tagma_demo_top.bin"
-    echo "timing:    reports/icetime_lp384.txt"
-    echo "recovered: out/tagma_demo_top_postpnr.v"
-    echo "placed:    out/tagma_demo_top_placed.v"
+    echo "bitstream: $D/tagma_demo_top.bin"
+    echo "timing:    $R/icetime.txt"
+    echo "recovered: $D/tagma_demo_top_postpnr.v"
+    echo "placed:    $D/tagma_demo_top_placed.v"
     ;;
 
 upduino31)
+    D=out/upduino31
+    R=reports/upduino31
+    mkdir -p "$D" "$R"
+
     echo "--- yosys: demo top synthesis (iCE40) ---"
     yosys -q -s synth_demo.ys
 
@@ -212,22 +224,22 @@ upduino31)
     nextpnr-ice40 --up5k --package sg48 \
         --json out/tagma_demo_top.json \
         --pcf "$BOARDS/upduino31/tagma_demo.pcf" \
-        --asc out/tagma_demo_top.asc \
-        --freq 12 2>&1 | tee reports/pnr.log | tail -20
+        --asc "$D/tagma_demo_top.asc" \
+        --freq 12 2>&1 | tee "$R/pnr.log" | tail -20
 
     echo "--- icetime: timing report ---"
-    icetime -d up5k -t out/tagma_demo_top.asc 2>&1 | tee reports/icetime.txt
+    icetime -d up5k -t "$D/tagma_demo_top.asc" 2>&1 | tee "$R/icetime.txt"
 
     echo "--- icepack: bitstream ---"
-    icepack out/tagma_demo_top.asc out/tagma_demo_top.bin
+    icepack "$D/tagma_demo_top.asc" "$D/tagma_demo_top.bin"
 
     echo "--- icebox_vlog: recover the placed-and-routed logic for simulation ---"
     icebox_vlog -c -p "$BOARDS/upduino31/tagma_demo.pcf" -n tagma_demo_top_postpnr \
-        out/tagma_demo_top.asc > out/tagma_demo_top_postpnr.v
+        "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.v"
 
-    echo "bitstream: out/tagma_demo_top.bin"
-    echo "timing:    reports/icetime.txt"
-    echo "recovered: out/tagma_demo_top_postpnr.v"
+    echo "bitstream: $D/tagma_demo_top.bin"
+    echo "timing:    $R/icetime.txt"
+    echo "recovered: $D/tagma_demo_top_postpnr.v"
     ;;
 
 icesugar_pro)
