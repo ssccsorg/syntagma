@@ -10,7 +10,8 @@
 #
 # iCE40 LP384 (CM49) demo constraints. This is a placed-netlist target with no
 # board: the pins below carry the demo top for place and route, timing, and the
-# bitstream recovery that `sim-pnr` compares against the RTL.
+# placed netlist that `make sim-pnr-lp384` compares against the RTL. The ASC
+# recovery does not simulate on this part.
 #
 # Mapping:
 #   clk         -> A1

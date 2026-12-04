@@ -109,7 +109,7 @@ Each target answers a different question, and the numbers they produce are in th
 
 `make check` runs every row except `pnr`, `board-verify`, and `report`, which need a board or a standard cell library.
 
-`make check` needs Verilator, Yosys, and the iCE40 tools (`nextpnr-ice40`, `icepack`, `icetime`, `icebox_vlog`). `run.sh` skips the gate and names the missing tool when one is absent. The LP384 bitstream recovery does not simulate yet, so that board's channel runs the placed netlist, one step before packing, and the UP5K keeps the bitstream claim.
+`make check` needs Verilator, Yosys, and the iCE40 tools (`nextpnr-ice40`, `icepack`, `icetime`, `icebox_vlog`). `run.sh` skips the gate and names the missing tool when one is absent. The LP384 bitstream recovery does not simulate yet, so that board's channel runs the placed netlist, one step before packing, and the UP5K keeps the bitstream claim. The two iCE40 boards share one synthesis netlist, so `make check` runs serially; do not pass `-j`. The LP384 channel needs `nextpnr-ice40` with `--write`, which 0.6 and later provide.
 
 ## License
 

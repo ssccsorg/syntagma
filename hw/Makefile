@@ -26,13 +26,14 @@
 #   make sim-dist-golden     # distance against the golden anchors
 #   make sim-demo       # demo top over all 65,536 code points (formula mode)
 #   make sim-anchor     # per-value anchor comparison, pass and swap fixtures
-#   make pnr            # place and route for BOARD, default upduino31
+#   make pnr            # place and route for BOARD, default lp384
 #   make pnr BOARD=icesugar_pro   # place and route the ECP5 bring-up design
 #   make pnr BOARD=icesugar_pro DESIGN=tagma_demo   # place and route the demo
 #   make pnr BOARD=icesugar_pro DESIGN=verify   # on-device checksum image
 #   make pnr BOARD=icesugar_pro DESIGN=anchor ANCHOR_ROM=f # per-value anchor image
 #   make board-verify   # read the verdict off the board through the debugger
 #   make sim-pnr        # demo top against the placed-and-routed bitstream
+#   make sim-pnr-lp384  # the LP384 placed netlist against the RTL
 #   make golden-export  # regenerate golden anchors from tagma_core
 #   make golden-check   # Python consistency gate on the golden file
 #   make gatesim        # gate-level netlist simulation against golden anchors
@@ -404,7 +405,7 @@ coverage-summary:
 	@echo "coverage: 11,172 / 11,172 segment store slots read back, reserved addresses read zero"
 	@echo "coverage: compose over all 32,768 axis combinations plus the 11,172 golden pairs, netlist re-verified at gate level"
 	@echo "coverage: distance over 11,172 code points against two references and a varying-operand sweep, plus the golden decomposition, netlist re-verified at gate level"
-	@echo "coverage: the demo top and the placed-and-routed bitstream agree over all 65,536 code points"
+	@echo "coverage: the demo top agrees with the UP5K bitstream and the LP384 placed netlist over all 65,536 code points each"
 
 clean:
 	rm -rf $(OBJ_DIR) synth/yosys/out synth/yosys/reports $(GOLDEN) rtl/trace.vcd rtl/trace_demo.vcd

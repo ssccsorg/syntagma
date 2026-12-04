@@ -69,14 +69,18 @@ lp384)
     echo "--- icepack: bitstream ---"
     icepack "$D/tagma_demo_top.asc" "$D/tagma_demo_top.bin"
 
-    echo "--- icebox_vlog: recover the placed-and-routed logic for simulation ---"
-    icebox_vlog -c -p "$BOARDS/lp384/tagma_demo.pcf" -n tagma_demo_top_postpnr \
-        "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.raw.v"
+    echo "--- icebox_vlog: recover the placed-and-routed logic (record only) ---"
+    # The recovery is known not to simulate on this part, and the placed-netlist
+    # channel below does not read it. A failure here is reported and skipped.
+    if ! (
+        set -e
+        icebox_vlog -c -p "$BOARDS/lp384/tagma_demo.pcf" -n tagma_demo_top_postpnr \
+            "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.raw.v"
 
-    # The die exposes IO tiles the CM49 package does not bond out; icebox_vlog
-    # lists them as io_* ports and also drives them as regs, which is not valid
-    # Verilog. Drop the unbonded names from the port list and keep the regs.
-    python3 - "$D" <<'PY'
+        # The die exposes IO tiles the CM49 package does not bond out; icebox_vlog
+        # lists them as io_* ports and also drives them as regs, which is not valid
+        # Verilog. Drop the unbonded names from the port list and keep the regs.
+        python3 - "$D" <<'PY'
 import re
 import sys
 
@@ -99,6 +103,9 @@ for name in sorted(names - declared):
 
 open(out, 'w').write('\n'.join(lines) + '\n')
 PY
+    ); then
+        echo "icebox_vlog recovery failed; the placed netlist below does not use it" >&2
+    fi
 
     echo "--- yosys: the placed-and-routed netlist for simulation ---"
     yosys -q -p "read_json $D/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr $D/tagma_demo_top_placed_raw.v"
@@ -167,6 +174,20 @@ while index < len(lines):
     d_out = re.search(r'\.D_OUT_0\(([^)]*)\)', body)
     if pin is None or (d_in is None) == (d_out is None):
         sys.exit('unexpected SB_IO instance in ' + raw + ':\n' + body)
+
+    pin_type = re.search(r"\.PIN_TYPE\(\s*\d+'d(\d+)\s*\)", body)
+    if pin_type is None:
+        sys.exit('SB_IO without a literal PIN_TYPE in ' + raw + ':\n' + body)
+    kind = int(pin_type.group(1))
+    if d_in is not None:
+        # Direct input: no output driver, straight from the pad, no latch.
+        direct = ((kind >> 4) & 0b11) == 0 and (kind & 0b11) == 0b01
+    else:
+        # Always-driven output, taken straight from D_OUT_0.
+        direct = ((kind >> 4) & 0b11) == 0b01 and ((kind >> 2) & 0b11) == 0b10
+    if not direct:
+        sys.exit('SB_IO PIN_TYPE %d is not a direct %s pin in %s' %
+                 (kind, 'input' if d_in is not None else 'output', raw))
 
     pad = pin.group(1).strip()
 
