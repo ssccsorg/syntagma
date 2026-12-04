@@ -26,7 +26,7 @@ reaches the ECP5.
 | Ext-Board DAPLink | `0x0d28:0x0204` | `DAPLINK` | no, JTAG scans all ones |
 
 ```sh
-icesprog -w hw/synth/yosys/out/tagma_demo_top.bit
+icesprog -w hw/synth/yosys/out/icesugar_pro/tagma_demo_top.bit
 ```
 
 `icesprog` is built from `tools/src` in the icesugar repository. The SRAM path
@@ -122,7 +122,7 @@ The iCELink carries four pins to four ECP5 balls, which the vendor calls JTAG2, 
 
 ```sh
 make -C hw pnr BOARD=icesugar_pro DESIGN=verify
-icesprog -w hw/synth/yosys/out/tagma_pipe_verify_top_40mhz.bit
+icesprog -w hw/synth/yosys/out/icesugar_pro/tagma_pipe_verify_top_40mhz.bit
 make -C hw board-verify ICESPROG=/path/to/icesprog
 ```
 

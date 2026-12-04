@@ -68,7 +68,7 @@ build() {
     fi
     make --no-print-directory -C "$hw" pnr BOARD=icesugar_pro DESIGN=volume \
         EXPECTED_CHECKSUM="$checksum" VERIFY_MHZ=40
-    cp "$hw/synth/yosys/out/tagma_volume_verify_top_40mhz.bit" "$bit"
+    cp "$hw/synth/yosys/out/icesugar_pro/tagma_volume_verify_top_40mhz.bit" "$bit"
     cp "$rom" "${bit%.bit}.hex"
 }
 

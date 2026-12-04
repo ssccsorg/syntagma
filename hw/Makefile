@@ -26,13 +26,14 @@
 #   make sim-dist-golden     # distance against the golden anchors
 #   make sim-demo       # demo top over all 65,536 code points (formula mode)
 #   make sim-anchor     # per-value anchor comparison, pass and swap fixtures
-#   make pnr            # place and route for BOARD, default upduino31
+#   make pnr            # place and route for BOARD, default lp384
 #   make pnr BOARD=icesugar_pro   # place and route the ECP5 bring-up design
 #   make pnr BOARD=icesugar_pro DESIGN=tagma_demo   # place and route the demo
 #   make pnr BOARD=icesugar_pro DESIGN=verify   # on-device checksum image
 #   make pnr BOARD=icesugar_pro DESIGN=anchor ANCHOR_ROM=f # per-value anchor image
 #   make board-verify   # read the verdict off the board through the debugger
 #   make sim-pnr        # demo top against the placed-and-routed bitstream
+#   make sim-pnr-lp384  # the LP384 placed netlist against the RTL
 #   make golden-export  # regenerate golden anchors from tagma_core
 #   make golden-check   # Python consistency gate on the golden file
 #   make gatesim        # gate-level netlist simulation against golden anchors
@@ -50,9 +51,12 @@ YOSYS ?= yosys
 
 # Hardware target for pnr. The constraint format and the whole toolchain differ
 # per board, so the flow is selected by name inside synth/yosys/run_pnr.sh.
-BOARD ?= upduino31
-# Design built for a board that carries more than one. The Upduino case ignores it.
+BOARD ?= lp384
+# Design built for a board that carries more than one. The LP384 case ignores it.
 DESIGN ?= bringup
+# 1 builds only the simulation netlist for the LP384 channel; the default 0 also
+# writes the timing report, the bitstream, and the recovery record.
+NETLIST_ONLY ?= 0
 
 # The board verification reads pins through the iCELink, so it takes the
 # icesprog built from the icesugar repository rather than a vendored copy.
@@ -74,7 +78,10 @@ DIST_TB  = rtl/tagma_dist_tb.v
 DEMO_RTL = rtl/demo/tagma_demo_top.v
 DEMO_TB  = rtl/demo/tagma_demo_top_tb.v
 # Recovered from the placed-and-routed .asc by run_pnr.sh (icebox_vlog).
-ASC      = synth/yosys/out/tagma_demo_top_postpnr.v
+ASC      = synth/yosys/out/upduino31/tagma_demo_top_postpnr.v
+PLACED   = synth/yosys/out/lp384/tagma_demo_top_placed.v
+# Derived from the installed ice40 cell model, with its z fallbacks removed.
+PLACED_CELLS = synth/yosys/out/lp384/cells_sim_2state.v
 
 OBJ_DIR = obj_dir
 GOLDEN  = rtl/golden_anchors.hex
@@ -117,7 +124,7 @@ ANCHOR_LINT = -Wno-fatal
 # which is how the first version of this target broke the hw job. The
 # functional check is the comparison against the RTL, and the RTL keeps its
 # full lint in sim-demo.
-ASC_LINT = -Wno-UNUSEDSIGNAL -Wno-TIMESCALEMOD -Wno-fatal
+ASC_LINT = -Wno-IMPLICIT -Wno-PINMISSING -Wno-UNUSEDSIGNAL -Wno-TIMESCALEMOD -Wno-fatal
 
 # Verilator redirects its build log into the object dir, which is a
 # generated (gitignored) directory: ensure it exists before any sim target
@@ -125,7 +132,7 @@ ASC_LINT = -Wno-UNUSEDSIGNAL -Wno-TIMESCALEMOD -Wno-fatal
 $(OBJ_DIR):
 	mkdir -p $@
 
-.PHONY: all sim sim-golden sim-pipe sim-trace sim-trace-demo sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-anchor anchor-fixtures sim-pnr pnr board-verify golden-export golden-check gatesim gatesim-compose gatesim-dist equiv synth coverage coverage-summary report visuals visuals-stack check clean
+.PHONY: all sim sim-golden sim-pipe sim-trace sim-trace-demo sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-anchor anchor-fixtures sim-pnr sim-pnr-lp384 pnr board-verify golden-export golden-check gatesim gatesim-compose gatesim-dist equiv synth coverage coverage-summary report visuals visuals-stack check clean
 
 all: check
 
@@ -252,7 +259,7 @@ sim-dist-golden: golden-export $(DIST_RTL) $(RTL) $(DIST_TB) | $(OBJ_DIR)
 	@cd rtl && ../$(OBJ_DIR)/tb_dist_golden
 
 pnr:
-	@bash synth/yosys/run_pnr.sh $(BOARD) $(DESIGN)
+	@NETLIST_ONLY=$(NETLIST_ONLY) bash synth/yosys/run_pnr.sh $(BOARD) $(DESIGN)
 
 # Needs a programmed verify image and the icesprog built from the icesugar
 # repository; neither is a build dependency, so this target is not in check.
@@ -269,8 +276,8 @@ sim-demo: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@rm -f $(OBJ_DIR)/build_tb_demo.err
 	@./$(OBJ_DIR)/tb_demo
 
-# The recovered netlist comes from icebox_vlog, so this channel is the iCE40
-# board and builds it explicitly regardless of BOARD.
+# The recovered netlist comes from icebox_vlog. The LP384 recovery is not yet
+# simulatable with the current tool, so this channel builds the UP5K.
 sim-pnr: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@$(MAKE) --no-print-directory pnr BOARD=upduino31
 	@echo "--- verilator: tb_demo (placed-and-routed bitstream) ---"
@@ -281,6 +288,20 @@ sim-pnr: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
 	@tail -3 $(OBJ_DIR)/build_tb_demo_asc.log
 	@rm -f $(OBJ_DIR)/build_tb_demo_asc.err
 	@./$(OBJ_DIR)/tb_demo_asc
+
+# The LP384 bitstream recovery is not simulatable with icebox_vlog yet, so this
+# channel runs the placed-and-routed netlist from nextpnr's JSON, one step
+# before packing. run_pnr.sh drops the pad cells, which carry no logic.
+sim-pnr-lp384: $(DEMO_RTL) $(RTL) $(DEMO_TB) | $(OBJ_DIR)
+	@$(MAKE) --no-print-directory pnr BOARD=lp384 NETLIST_ONLY=1
+	@echo "--- verilator: tb_demo (placed-and-routed netlist) ---"
+	@$(VERILATE_DEMO) -DASC_CHECK $(ASC_LINT) $(PLACED) $(PLACED_CELLS) $(DEMO_TB) $(DEMO_RTL) $(RTL) -o tb_demo_placed \
+		> $(OBJ_DIR)/build_tb_demo_placed.log 2> $(OBJ_DIR)/build_tb_demo_placed.err \
+		|| { echo "verilator build failed:"; cat $(OBJ_DIR)/build_tb_demo_placed.log $(OBJ_DIR)/build_tb_demo_placed.err; exit 1; }
+	@if test -s $(OBJ_DIR)/build_tb_demo_placed.err; then echo "verilator warnings:"; cat $(OBJ_DIR)/build_tb_demo_placed.err; fi
+	@tail -3 $(OBJ_DIR)/build_tb_demo_placed.log
+	@rm -f $(OBJ_DIR)/build_tb_demo_placed.err
+	@./$(OBJ_DIR)/tb_demo_placed
 
 golden-export:
 	@echo "--- golden export: tagma_core -> golden_anchors.hex ---"
@@ -373,7 +394,12 @@ visuals-print:
 	$(VISUALS_RUN) --gds $(VISUALS_GDS) --out $(VISUALS_OUT)/print --name gds-routing \
 		--crop die --size 2400 --layers 68,69,70 --palette mono --merge --frame --svg
 
-check: sim sim-golden sim-pipe sim-anchor sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-pnr golden-check gatesim gatesim-compose gatesim-dist equiv synth
+# The targets share obj_dir and synth/yosys/out, so a parallel make would race
+# on files they all write. Enforce serial execution.
+.NOTPARALLEL:
+
+# The list is serial for the same reason.
+check: sim sim-golden sim-pipe sim-anchor sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-pnr sim-pnr-lp384 golden-check gatesim gatesim-compose gatesim-dist equiv synth
 
 coverage: check coverage-summary
 
@@ -386,7 +412,8 @@ coverage-summary:
 	@echo "coverage: 11,172 / 11,172 segment store slots read back, reserved addresses read zero"
 	@echo "coverage: compose over all 32,768 axis combinations plus the 11,172 golden pairs, netlist re-verified at gate level"
 	@echo "coverage: distance over 11,172 code points against two references and a varying-operand sweep, plus the golden decomposition, netlist re-verified at gate level"
-	@echo "coverage: the demo top and the placed-and-routed bitstream agree over all 65,536 code points"
+	@echo "coverage: the demo top agrees with the UP5K bitstream and the LP384 placed netlist over all 65,536 code points each"
 
 clean:
-	rm -rf $(OBJ_DIR) synth/yosys/out synth/yosys/reports $(GOLDEN) rtl/trace.vcd rtl/trace_demo.vcd
+	rm -rf $(OBJ_DIR) synth/yosys/out $(GOLDEN) rtl/trace.vcd rtl/trace_demo.vcd
+	rm -f synth/yosys/reports/*.log synth/yosys/reports/*/*.log

@@ -14,6 +14,7 @@
 # a complete flow and neither branch reads the other board's constraints.
 #
 #   board          design        synthesis      place and route    packing
+#   lp384          tagma_demo    synth_ice40    nextpnr-ice40      icepack
 #   upduino31      tagma_demo    synth_ice40    nextpnr-ice40      icepack
 #   icesugar_pro   bringup       synth_ecp5     nextpnr-ecp5       ecppack
 #   icesugar_pro   tagma_demo    synth_ecp5     nextpnr-ecp5       ecppack
@@ -32,21 +33,275 @@
 #         $(brew --prefix)/share/icebox
 #
 # Usage:
-#   ./run_pnr.sh [upduino31|icesugar_pro] [bringup|tagma_demo|stream|stream_check|verify|volume|anchor]
+#   ./run_pnr.sh [lp384|upduino31|icesugar_pro] [bringup|tagma_demo|stream|stream_check|verify|volume|anchor]
 
 set -euo pipefail
 cd "$(dirname "$0")"
 
-BOARD="${1:-upduino31}"
+BOARD="${1:-lp384}"
 DESIGN="${2:-bringup}"
 NAME=""
 REPORT="${DESIGN}"
 BOARDS="../../boards"
+NETLIST_ONLY="${NETLIST_ONLY:-0}"
 
 mkdir -p reports out
 
 case "$BOARD" in
+lp384)
+    D=out/lp384
+    R=reports/lp384
+    mkdir -p "$D" "$R"
+
+    NEXTPNR_HELP="$(nextpnr-ice40 --help 2>&1 || true)"
+    case "$NEXTPNR_HELP" in
+    *--write*) ;;
+    *) echo "nextpnr-ice40 has no --write: the LP384 placed-netlist channel needs 0.6 or newer" >&2; exit 1 ;;
+    esac
+
+    echo "--- yosys: demo top synthesis (iCE40) ---"
+    yosys -q -s synth_demo.ys
+
+    echo "--- nextpnr-ice40: place and route (LP384 CM49) ---"
+    nextpnr-ice40 --lp384 --package cm49 \
+        --json out/tagma_demo_top.json \
+        --pcf "$BOARDS/lp384/tagma_demo.pcf" \
+        --asc "$D/tagma_demo_top.asc" \
+        --write "$D/tagma_demo_top_placed.json" \
+        --freq 12 --timing-allow-fail 2>&1 | tee "$R/pnr.log" | tail -20
+
+    echo "--- yosys: the placed-and-routed netlist for simulation ---"
+    yosys -q -p "read_json $D/tagma_demo_top_placed.json; rename top tagma_demo_top_postpnr; write_verilog -noattr $D/tagma_demo_top_placed_raw.v"
+
+    # SB_IO is an inout cell, so a pad wired to a top-level input reads as a
+    # driver on that input and Verilator refuses the netlist. The pad layer is
+    # not logic: each cell is replaced by the wire between the pad and the
+    # fabric side, which is what the IO tile does for a PIN_TYPE it holds
+    # constant.
+    #
+    # ICESTORM_LC reads its inputs with `=== 1'bz`, and Verilator rejects a z
+    # that reaches a port, which is what an open input becomes. Each open input
+    # is bound to the value the cell substitutes for z itself.
+    python3 - "$D" <<'PY'
+import re
+import sys
+
+d = sys.argv[1]
+raw = d + '/tagma_demo_top_placed_raw.v'
+out = d + '/tagma_demo_top_placed.v'
+lines = open(raw).read().splitlines()
+
+LC_PULL = {
+    'I0': "1'b0", 'I1': "1'b0", 'I2': "1'b0", 'I3': "1'b0",
+    'CIN': "1'b0", 'CLK': "1'b0", 'CEN': "1'b1", 'SR': "1'b0",
+}
+
+kept = []
+links = []
+bound = 0
+index = 0
+while index < len(lines):
+    head = lines[index].strip()
+    if head not in ('SB_IO #(', 'ICESTORM_LC #('):
+        kept.append(lines[index])
+        index += 1
+        continue
+
+    block = []
+    while index < len(lines):
+        block.append(lines[index])
+        index += 1
+        if block[-1].strip() == ');':
+            break
+    else:
+        sys.exit('unterminated %s instance in %s' % (head, raw))
+
+    body = '\n'.join(block)
+    if head == 'ICESTORM_LC #(':
+        wired = set(re.findall(r'\.(\w+)\(', body))
+        missing = [(name, value) for name, value in LC_PULL.items() if name not in wired]
+        if missing:
+            close = len(block) - 1
+            last = close - 1
+            if not block[last].rstrip().endswith((',', '(')):
+                block[last] = block[last].rstrip() + ','
+            for offset, (name, value) in enumerate(missing):
+                comma = ',' if offset < len(missing) - 1 else ''
+                block.insert(close + offset, '    .%s(%s)%s' % (name, value, comma))
+            bound += 1
+        kept.extend(block)
+        continue
+
+    pin = re.search(r'\.PACKAGE_PIN\(([^)]*)\)', body)
+    d_in = re.search(r'\.D_IN_0\(([^)]*)\)', body)
+    d_out = re.search(r'\.D_OUT_0\(([^)]*)\)', body)
+    if pin is None or (d_in is None) == (d_out is None):
+        sys.exit('unexpected SB_IO instance in ' + raw + ':\n' + body)
+
+    pin_type = re.search(r"\.PIN_TYPE\(\s*\d+'d(\d+)\s*\)", body)
+    if pin_type is None:
+        sys.exit('SB_IO without a literal PIN_TYPE in ' + raw + ':\n' + body)
+    kind = int(pin_type.group(1))
+    if d_in is not None:
+        # Direct input: no output driver, straight from the pad, no latch.
+        direct = ((kind >> 4) & 0b11) == 0 and (kind & 0b11) == 0b01
+    else:
+        # Always-driven output, taken straight from D_OUT_0.
+        direct = ((kind >> 4) & 0b11) == 0b01 and ((kind >> 2) & 0b11) == 0b10
+    if not direct:
+        sys.exit('SB_IO PIN_TYPE %d is not a direct %s pin in %s' %
+                 (kind, 'input' if d_in is not None else 'output', raw))
+
+    pad = pin.group(1).strip()
+
+    def net(group):
+        # An escaped identifier ends at whitespace, and yosys writes the
+        # terminating space itself; stripping it merges the next token.
+        name = group.group(1).strip()
+        return name + ' ' if name.startswith('\\') else name
+
+    if d_in is not None:
+        links.append('  assign %s = %s;' % (net(d_in), pad))
+    else:
+        links.append('  assign %s = %s;' % (pad, net(d_out)))
+
+end = max(i for i, line in enumerate(kept) if line.strip() == 'endmodule')
+kept[end:end] = links
+open(out, 'w').write('\n'.join(kept) + '\n')
+print('pads abstracted: %d, cells bound: %d' % (len(links), bound))
+PY
+
+    # The cell model reads its inputs with ===, which Verilator refuses on a
+    # module port. Only the cells the netlist instantiates are kept: the model
+    # also carries RAM primitives whose syntax older Verilator rejects, and the
+    # netlist does not use them. The netlist drives every kept input, so the z
+    # fallbacks are dead.
+    python3 - "$D" <<'PY'
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+d = sys.argv[1]
+
+# Ubuntu's yosys package ships the data directory without yosys-config, so the
+# lookup falls back to the layout both Homebrew and Debian install.
+def datadir():
+    try:
+        return subprocess.check_output(['yosys-config', '--datdir'], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    yosys = shutil.which('yosys')
+    if yosys is None:
+        sys.exit('cannot locate yosys')
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(yosys)), '..', 'share', 'yosys'))
+
+model = os.path.join(datadir(), 'ice40', 'cells_sim.v')
+if not os.path.exists(model):
+    sys.exit('no ice40 cell model at ' + model)
+text = open(model).read()
+
+blocks = {}
+for match in re.finditer(r'^module\s+(\w+)\b', text, re.M):
+    end = re.search(r'^endmodule\b', text[match.start():], re.M)
+    if end is None:
+        sys.exit('unterminated module ' + match.group(1) + ' in ' + model)
+    blocks[match.group(1)] = text[match.start():match.start() + end.end()]
+
+instance = re.compile(r'^\s*([A-Za-z_]\w*)\s*(?:#\s*\(|\w+\s*\()', re.M)
+keywords = {'module', 'input', 'output', 'inout', 'wire', 'reg', 'assign', 'endmodule'}
+
+def instantiates(source):
+    return {name for name in instance.findall(source) if name not in keywords}
+
+wanted = set()
+queue = instantiates(open(d + '/tagma_demo_top_placed.v').read())
+while queue:
+    name = queue.pop()
+    if name in wanted or name not in blocks:
+        continue
+    wanted.add(name)
+    queue |= instantiates(blocks[name])
+
+if not wanted:
+    sys.exit('no cell module matched the netlist in ' + d)
+
+body = '\n\n'.join(blocks[name] for name in sorted(wanted))
+body, count = re.subn(r"\((\w+) === 1'bz\) \? 1'b[01] : \1", r'\1', body)
+header = '// Derived from ' + model + ': the cells this netlist instantiates.\n'
+open(d + '/cells_sim_2state.v', 'w').write(header + body + '\n')
+print('cell model: %s, %d z fallbacks replaced' % (' '.join(sorted(wanted)), count))
+PY
+
+    # The channel itself needs only the netlist and the cell model; the timing
+    # report, the bitstream, and the recovery record are the boundary artifacts
+    # and are produced by the default run of `make pnr`.
+    if [ "$NETLIST_ONLY" = 1 ]; then
+        # A netlist-only run did not build the bitstream or the recovery, so a
+        # file left by an earlier full run would look current beside it.
+        rm -f "$D/tagma_demo_top.bin" "$D/tagma_demo_top_postpnr.v" "$D/tagma_demo_top_postpnr.raw.v"
+        echo "netlist:   $D/tagma_demo_top_placed.v"
+        echo "cells:     $D/cells_sim_2state.v"
+        exit 0
+    fi
+
+    echo "--- icetime: timing report ---"
+    icetime -d lp384 -t "$D/tagma_demo_top.asc" 2>&1 | tee "$R/icetime.txt"
+
+    echo "--- icepack: bitstream ---"
+    icepack "$D/tagma_demo_top.asc" "$D/tagma_demo_top.bin"
+
+    echo "--- icebox_vlog: recover the placed-and-routed logic (record only) ---"
+    # The recovery is known not to simulate on this part, and the placed-netlist
+    # channel above does not read it. A failure here is reported and skipped.
+    rm -f "$D/tagma_demo_top_postpnr.v" "$D/tagma_demo_top_postpnr.raw.v"
+    if ! (
+        set -e
+        icebox_vlog -c -p "$BOARDS/lp384/tagma_demo.pcf" -n tagma_demo_top_postpnr \
+            "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.raw.v"
+
+        # The die exposes IO tiles the CM49 package does not bond out; icebox_vlog
+        # lists them as io_* ports and also drives them as regs, which is not valid
+        # Verilog. Drop the unbonded names from the port list and keep the regs.
+        python3 - "$D" <<'PY'
+import re
+import sys
+
+d = sys.argv[1]
+raw = d + '/tagma_demo_top_postpnr.raw.v'
+out = d + '/tagma_demo_top_postpnr.v'
+lines = open(raw).read().splitlines()
+for index, line in enumerate(lines):
+    if line.startswith('module tagma_demo_top_postpnr'):
+        line = re.sub(r'\b(?:input|output|inout)\s+io_\d+_\d+_\d+\s*,\s*', '', line)
+        line = re.sub(r',\s*(?:input|output|inout)\s+io_\d+_\d+_\d+\b', '', line)
+        lines[index] = line
+        break
+
+text = '\n'.join(lines)
+names = set(re.findall(r'\bio_\d+_\d+_\d+\b', text))
+declared = set(re.findall(r'\breg\s+(io_\d+_\d+_\d+)\b', text))
+for name in sorted(names - declared):
+    lines.insert(index + 1, f'reg {name} = 0;')
+
+open(out, 'w').write('\n'.join(lines) + '\n')
+PY
+    ); then
+        echo "icebox_vlog recovery failed; the placed netlist does not use it" >&2
+    fi
+
+    echo "bitstream: $D/tagma_demo_top.bin"
+    echo "timing:    $R/icetime.txt"
+    echo "recovered: $D/tagma_demo_top_postpnr.v"
+    echo "placed:    $D/tagma_demo_top_placed.v"
+    ;;
+
 upduino31)
+    D=out/upduino31
+    R=reports/upduino31
+    mkdir -p "$D" "$R"
+
     echo "--- yosys: demo top synthesis (iCE40) ---"
     yosys -q -s synth_demo.ys
 
@@ -54,25 +309,29 @@ upduino31)
     nextpnr-ice40 --up5k --package sg48 \
         --json out/tagma_demo_top.json \
         --pcf "$BOARDS/upduino31/tagma_demo.pcf" \
-        --asc out/tagma_demo_top.asc \
-        --freq 12 2>&1 | tee reports/pnr.log | tail -20
+        --asc "$D/tagma_demo_top.asc" \
+        --freq 12 2>&1 | tee "$R/pnr.log" | tail -20
 
     echo "--- icetime: timing report ---"
-    icetime -d up5k -t out/tagma_demo_top.asc 2>&1 | tee reports/icetime.txt
+    icetime -d up5k -t "$D/tagma_demo_top.asc" 2>&1 | tee "$R/icetime.txt"
 
     echo "--- icepack: bitstream ---"
-    icepack out/tagma_demo_top.asc out/tagma_demo_top.bin
+    icepack "$D/tagma_demo_top.asc" "$D/tagma_demo_top.bin"
 
     echo "--- icebox_vlog: recover the placed-and-routed logic for simulation ---"
     icebox_vlog -c -p "$BOARDS/upduino31/tagma_demo.pcf" -n tagma_demo_top_postpnr \
-        out/tagma_demo_top.asc > out/tagma_demo_top_postpnr.v
+        "$D/tagma_demo_top.asc" > "$D/tagma_demo_top_postpnr.v"
 
-    echo "bitstream: out/tagma_demo_top.bin"
-    echo "timing:    reports/icetime.txt"
-    echo "recovered: out/tagma_demo_top_postpnr.v"
+    echo "bitstream: $D/tagma_demo_top.bin"
+    echo "timing:    $R/icetime.txt"
+    echo "recovered: $D/tagma_demo_top_postpnr.v"
     ;;
 
 icesugar_pro)
+    D=out/icesugar_pro
+    R=reports/icesugar_pro
+    mkdir -p "$D" "$R"
+
     case "$DESIGN" in
     bringup)
         SRC="$BOARDS/icesugar_pro/bringup.v"
@@ -220,22 +479,22 @@ icesugar_pro)
     if [ -n "$PARAMS" ]; then
         YOSYS_SCRIPT="$YOSYS_SCRIPT; $PARAMS"
     fi
-    YOSYS_SCRIPT="$YOSYS_SCRIPT; synth_ecp5 -top $TOP -json out/$NAME.json"
+    YOSYS_SCRIPT="$YOSYS_SCRIPT; synth_ecp5 -top $TOP -json $D/$NAME.json"
     yosys -q -p "$YOSYS_SCRIPT"
 
     echo "--- nextpnr-ecp5: place and route ---"
     nextpnr-ecp5 --25k --package CABGA256 --speed 6 \
-        --json "out/$NAME.json" \
+        --json "$D/$NAME.json" \
         --lpf "$LPF" \
-        --textcfg "out/$NAME.config" \
-        --freq 25 2>&1 | tee "reports/pnr_${BOARD}_${REPORT}.log" | tail -20
+        --textcfg "$D/$NAME.config" \
+        --freq 25 2>&1 | tee "$R/pnr_${REPORT}.log" | tail -20
 
     echo "--- ecppack: bitstream ---"
-    ecppack "out/$NAME.config" "out/$NAME.bit"
+    ecppack "$D/$NAME.config" "$D/$NAME.bit"
 
-    echo "bitstream: out/$NAME.bit"
-    echo "config:    out/$NAME.config"
-    echo "timing:    reports/pnr_${BOARD}_${REPORT}.log"
+    echo "bitstream: $D/$NAME.bit"
+    echo "config:    $D/$NAME.config"
+    echo "timing:    $R/pnr_${REPORT}.log"
     ;;
 
 *)

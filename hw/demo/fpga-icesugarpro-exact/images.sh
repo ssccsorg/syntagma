@@ -27,7 +27,7 @@ images="$here/out/images"
 anchors="$hw/rtl/golden_anchors.hex"
 fixtures="$hw/synth/yosys/out"
 record="$images/anchor_run.json"
-flow="$hw/synth/yosys/out"
+flow="$hw/synth/yosys/out/icesugar_pro"
 mhz=40
 # The two lines whose packs are exchanged. The generator and the record take it
 # from here, so the artefact and the note about it cannot disagree.

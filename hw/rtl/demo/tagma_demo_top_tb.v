@@ -14,10 +14,11 @@
 //                 checked against the formula on the 11,172 valid syllables,
 //                 and the validity LED is checked on all of them
 //                 (make sim-demo)
-//   ASC_CHECK:    additionally instantiates the placed-and-routed bitstream,
-//                 recovered to Verilog by icebox_vlog, and compares every
-//                 output against the RTL on all 65,536 code points
-//                 (make sim-pnr)
+//   ASC_CHECK:    additionally instantiates a placed-and-routed artifact and
+//                 compares every output against the RTL on all 65,536 code
+//                 points: the UP5K bitstream recovered by icebox_vlog
+//                 (make sim-pnr), and the LP384 netlist from nextpnr --write
+//                 (make sim-pnr-lp384)
 //
 // The axes are defined on the valid domain only. The decoder subtracts
 // U+AC00 before dividing, so an input below the block underflows and an input
@@ -135,7 +136,7 @@ module tagma_demo_top_tb;
 
 `ifdef ASC_CHECK
             if (i !== i_asc || m !== m_asc || f !== f_asc || led_valid !== led_asc) begin
-                $display("BITSTREAM MISMATCH code=0x%04h rtl=%0d/%0d/%0d/%b bitstream=%0d/%0d/%0d/%b",
+                $display("PLACED MISMATCH code=0x%04h rtl=%0d/%0d/%0d/%b placed=%0d/%0d/%0d/%b",
                          code, i, m, f, led_valid, i_asc, m_asc, f_asc, led_asc);
                 errors = errors + 1;
             end
@@ -144,7 +145,7 @@ module tagma_demo_top_tb;
 
         if (errors == 0) begin
 `ifdef ASC_CHECK
-            $display("PASS: the demo top and the placed-and-routed bitstream agree over all 65,536 code points");
+            $display("PASS: the demo top and the placed-and-routed design agree over all 65,536 code points");
 `else
             $display("PASS: 11,172 valid axes and 65,536 validity LED values verified");
 `endif

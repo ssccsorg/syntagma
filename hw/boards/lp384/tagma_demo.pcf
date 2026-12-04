@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: CERN-OHL-S-2.0
+# Copyright (C) 2026 Taeho Lee
+#
+# This source describes Open Hardware and is licensed under the CERN-OHL-P v2.
+# You may redistribute and modify this documentation and make products using
+# it under the terms of the CERN-OHL-P v2 (https://cern.ch/cern-ohl). This
+# documentation is distributed WITHOUT ANY EXPRESS OR IMPLIED WARRANTY,
+# INCLUDING OF MERCHANTABILITY, SATISFACTORY QUALITY AND FITNESS FOR A
+# PARTICULAR PURPOSE. Please see the CERN-OHL-P v2 for applicable conditions.
+#
+# iCE40 LP384 (CM49) demo constraints. This is a placed-netlist target with no
+# board: the pins below carry the demo top for place and route, timing, and the
+# placed netlist that `make sim-pnr-lp384` compares against the RTL. The ASC
+# recovery does not simulate on this part.
+#
+# Mapping:
+#   clk         -> A1
+#   code[15:0]  -> A2..C7
+#   i[4:0]      -> D1..D6
+#   m[4:0]      -> D7..F1
+#   f[4:0]      -> F2..F6
+#   led_valid   -> F7
+#
+# G1, G3, G4, and G6 are left unconnected.
+
+set_io --warn-no-port clk A1
+
+set_io --warn-no-port code[0]  A2
+set_io --warn-no-port code[1]  A3
+set_io --warn-no-port code[2]  A4
+set_io --warn-no-port code[3]  A5
+set_io --warn-no-port code[4]  A6
+set_io --warn-no-port code[5]  A7
+set_io --warn-no-port code[6]  B1
+set_io --warn-no-port code[7]  B2
+set_io --warn-no-port code[8]  B3
+set_io --warn-no-port code[9]  B4
+set_io --warn-no-port code[10] C1
+set_io --warn-no-port code[11] C2
+set_io --warn-no-port code[12] C4
+set_io --warn-no-port code[13] C5
+set_io --warn-no-port code[14] C6
+set_io --warn-no-port code[15] C7
+
+set_io --warn-no-port i[0] D1
+set_io --warn-no-port i[1] D2
+set_io --warn-no-port i[2] D3
+set_io --warn-no-port i[3] D4
+set_io --warn-no-port i[4] D6
+
+set_io --warn-no-port m[0] D7
+set_io --warn-no-port m[1] E2
+set_io --warn-no-port m[2] E6
+set_io --warn-no-port m[3] E7
+set_io --warn-no-port m[4] F1
+
+set_io --warn-no-port f[0] F2
+set_io --warn-no-port f[1] F3
+set_io --warn-no-port f[2] F4
+set_io --warn-no-port f[3] F5
+set_io --warn-no-port f[4] F6
+
+set_io --warn-no-port led_valid F7

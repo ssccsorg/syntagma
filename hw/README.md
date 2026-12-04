@@ -21,8 +21,9 @@ This tree turns the "~300 gates, 1 cycle" claim into verifiable artifacts: an ex
 | Gate-level netlist simulation against golden anchors (decoder, compose, distance) | Implemented, passing |
 | Formal equivalence: RTL vs gate netlist (decoder, compose, distance) | Proven |
 | `rtl/demo/tagma_demo_top_tb.v` demo top, axes on the 11,172 valid syllables and the validity LED on all 65,536 code points | Implemented, passing |
-| Bitstream channel: the placed-and-routed design recovered with `icebox_vlog` and compared against the RTL over all 65,536 code points (`make sim-pnr`) | Implemented, passing |
+| Bitstream channel: the placed-and-routed design recovered with `icebox_vlog` and compared against the RTL over all 65,536 code points (`make sim-pnr`) | Implemented, passing on the UP5K; the LP384 recovery declares its output ports as inputs, so the same check does not run on the LP384 |
 | FPGA demo top + Upduino 3.1 PCF + PnR flow | Implemented, bitstream, 16.79 MHz Fmax |
+| FPGA demo top on the iCE40 LP384 (CM49), the smallest part | Implemented, 255 of 384 logic cells (66%), 31.10 MHz at the 12 MHz constraint; the bitstream recovery is not simulatable, while the placed netlist matches the RTL over all 65,536 code points |
 | iCESugar-Pro v1.3 (ECP5) bring-up bitstream | Implemented, programs over the module iCELink, 344 MHz Fmax |
 | iCESugar-Pro v1.3 (ECP5) tagma demo bitstream | Implemented, 33 IO, 22.28 ns worst path at 25 MHz, needs external wiring |
 | Streaming decoder, four stages, one code point per clock | Implemented, `make sim-pipe` passes over four sweeps, 148.77 MHz register to register on the ECP5, ceiling set by the multiplier |
@@ -42,7 +43,7 @@ This tree turns the "~300 gates, 1 cycle" claim into verifiable artifacts: an ex
 
 ## Layout
 
-- `boards/` per-board constraints, one directory per physical board
+- `boards/` per-target constraints, one directory per board or placement target
 - `rtl/` the primitive: the decoder, the pipeline, the composer, the distance unit, the segment store, their testbenches, and `golden_anchors.hex`
 - `rtl/demo/` the board tops and diagnostic images; nothing here is part of a claim about the primitive
 - `demo/` the harness that records a run of a board image, and one package per demonstration; `demo/FORMAT.md` states the video format, and each package narrows it in its own `FORMAT.md`
@@ -52,12 +53,13 @@ This tree turns the "~300 gates, 1 cycle" claim into verifiable artifacts: an ex
 - `openram/` OpenRAM configuration for the chton segment store
 - `tools/` golden anchor consistency gate
 
-## Boards
+## Targets
 
-Each physical board owns one directory under `boards/`, and `make pnr BOARD=<board>` selects both its constraints and its toolchain. The two boards share the RTL and nothing else.
+Each board or placement target owns one directory under `boards/`, and `make pnr BOARD=<target>` selects both its constraints and its toolchain. The targets share the RTL and nothing else.
 
-| Board | Device | Constraints | Clock | Flow |
+| Target | Device | Constraints | Clock | Flow |
 |---|---|---|---|---|
+| `lp384` | iCE40LP384-CM49 | `boards/lp384/tagma_demo.pcf` | 12 MHz (constraint) | `synth_ice40`, `nextpnr-ice40`, `icepack` |
 | `upduino31` | iCE40UP5K-SG48 | `boards/upduino31/tagma_demo.pcf` | 12 MHz | `synth_ice40`, `nextpnr-ice40`, `icepack` |
 | `icesugar_pro` | ECP5 LFE5U-25F-6BG256C | `boards/icesugar_pro/bringup.lpf` | 25 MHz | `synth_ecp5`, `nextpnr-ecp5`, `ecppack` |
 
@@ -66,7 +68,7 @@ Each physical board owns one directory under `boards/`, and `make pnr BOARD=<boa
 The Pro carries two debuggers when it sits in its Ext-Board: the module's iCELink and the Ext-Board's own DAPLink. Only the module's iCELink reaches the ECP5. It enumerates as `0x1d50:0x602b` with a volume named `iCELink`; the Ext-Board DAPLink enumerates as `0x0d28:0x0204` with `DAPLINK`, and its JTAG scan returns all ones. Programming writes the bitstream to flash:
 
 ```sh
-icesprog -w hw/synth/yosys/out/bringup.bit
+icesprog -w hw/synth/yosys/out/icesugar_pro/bringup.bit
 ```
 
 `icesprog` is built from `tools/src` in the icesugar repository. The SRAM path through the shipped `blink_sram.svf` fails its final status check on this board, so flash is the programming route.
@@ -98,7 +100,8 @@ Each target answers a different question, and the numbers they produce are in th
 | `make sim-pipe` | the four-stage decoder against the reference over four sweeps |
 | `make sim-store`, `make sim-compose`, `make sim-dist` | the segment store, the composer, and the distance unit over their input spaces |
 | `make sim-demo` | the board top: the axes on the valid syllables, the validity bit on all 65,536 code points |
-| `make sim-pnr` | the placed-and-routed logic recovered with `icebox_vlog`, against the RTL over all 65,536 code points |
+| `make sim-pnr` | the placed-and-routed logic recovered with `icebox_vlog` on the UP5K, against the RTL over all 65,536 code points |
+| `make sim-pnr-lp384` | the LP384 placed-and-routed netlist against the RTL over all 65,536 code points |
 | `make gatesim`, `make equiv` | the synthesized netlist against the anchors, and the RTL against the netlist |
 | `make synth`, `make report` | Yosys and OpenROAD synthesis, writing the committed reports |
 | `make pnr BOARD=<board>` | place and route for one board from the same RTL |
@@ -106,7 +109,7 @@ Each target answers a different question, and the numbers they produce are in th
 
 `make check` runs every row except `pnr`, `board-verify`, and `report`, which need a board or a standard cell library.
 
-`make check` needs Verilator, Yosys, and the iCE40 tools (`nextpnr-ice40`, `icepack`, `icetime`, `icebox_vlog`). `run.sh` skips the gate and names the missing tool when one is absent.
+`make check` needs Verilator, Yosys, and the iCE40 tools (`nextpnr-ice40`, `icepack`, `icetime`, `icebox_vlog`). `run.sh` skips the gate and names the missing tool when one is absent. The LP384 bitstream recovery does not simulate yet, so that board's channel runs the placed netlist, one step before packing, and the UP5K keeps the bitstream claim. Place and route writes each board's artifacts under `out/<board>/` and `reports/<board>/`. The targets share `obj_dir` and `synth/yosys/out`, so the Makefile is serial (`.NOTPARALLEL`), and `-j` has no effect. The LP384 channel needs `nextpnr-ice40` with `--write`, which 0.6 and later provide. `make clean` removes generated files and logs; the committed reports under `reports/` stay.
 
 ## License
 
