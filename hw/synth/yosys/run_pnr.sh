@@ -75,101 +75,11 @@ lp384)
 
     # SB_IO is an inout cell, so a pad wired to a top-level input reads as a
     # driver on that input and Verilator refuses the netlist. The pad layer is
-    # not logic: each cell is replaced by the wire between the pad and the
-    # fabric side, which is what the IO tile does for a PIN_TYPE it holds
-    # constant.
-    #
-    # ICESTORM_LC reads its inputs with `=== 1'bz`, and Verilator rejects a z
-    # that reaches a port, which is what an open input becomes. Each open input
-    # is bound to the value the cell substitutes for z itself.
-    python3 - "$D" <<'PY'
-import re
-import sys
-
-d = sys.argv[1]
-raw = d + '/tagma_demo_top_placed_raw.v'
-out = d + '/tagma_demo_top_placed.v'
-lines = open(raw).read().splitlines()
-
-LC_PULL = {
-    'I0': "1'b0", 'I1': "1'b0", 'I2': "1'b0", 'I3': "1'b0",
-    'CIN': "1'b0", 'CLK': "1'b0", 'CEN': "1'b1", 'SR': "1'b0",
-}
-
-kept = []
-links = []
-bound = 0
-index = 0
-while index < len(lines):
-    head = lines[index].strip()
-    if head not in ('SB_IO #(', 'ICESTORM_LC #('):
-        kept.append(lines[index])
-        index += 1
-        continue
-
-    block = []
-    while index < len(lines):
-        block.append(lines[index])
-        index += 1
-        if block[-1].strip() == ');':
-            break
-    else:
-        sys.exit('unterminated %s instance in %s' % (head, raw))
-
-    body = '\n'.join(block)
-    if head == 'ICESTORM_LC #(':
-        wired = set(re.findall(r'\.(\w+)\(', body))
-        missing = [(name, value) for name, value in LC_PULL.items() if name not in wired]
-        if missing:
-            close = len(block) - 1
-            last = close - 1
-            if not block[last].rstrip().endswith((',', '(')):
-                block[last] = block[last].rstrip() + ','
-            for offset, (name, value) in enumerate(missing):
-                comma = ',' if offset < len(missing) - 1 else ''
-                block.insert(close + offset, '    .%s(%s)%s' % (name, value, comma))
-            bound += 1
-        kept.extend(block)
-        continue
-
-    pin = re.search(r'\.PACKAGE_PIN\(([^)]*)\)', body)
-    d_in = re.search(r'\.D_IN_0\(([^)]*)\)', body)
-    d_out = re.search(r'\.D_OUT_0\(([^)]*)\)', body)
-    if pin is None or (d_in is None) == (d_out is None):
-        sys.exit('unexpected SB_IO instance in ' + raw + ':\n' + body)
-
-    pin_type = re.search(r"\.PIN_TYPE\(\s*\d+'d(\d+)\s*\)", body)
-    if pin_type is None:
-        sys.exit('SB_IO without a literal PIN_TYPE in ' + raw + ':\n' + body)
-    kind = int(pin_type.group(1))
-    if d_in is not None:
-        # Direct input: no output driver, straight from the pad, no latch.
-        direct = ((kind >> 4) & 0b11) == 0 and (kind & 0b11) == 0b01
-    else:
-        # Always-driven output, taken straight from D_OUT_0.
-        direct = ((kind >> 4) & 0b11) == 0b01 and ((kind >> 2) & 0b11) == 0b10
-    if not direct:
-        sys.exit('SB_IO PIN_TYPE %d is not a direct %s pin in %s' %
-                 (kind, 'input' if d_in is not None else 'output', raw))
-
-    pad = pin.group(1).strip()
-
-    def net(group):
-        # An escaped identifier ends at whitespace, and yosys writes the
-        # terminating space itself; stripping it merges the next token.
-        name = group.group(1).strip()
-        return name + ' ' if name.startswith('\\') else name
-
-    if d_in is not None:
-        links.append('  assign %s = %s;' % (net(d_in), pad))
-    else:
-        links.append('  assign %s = %s;' % (pad, net(d_out)))
-
-end = max(i for i, line in enumerate(kept) if line.strip() == 'endmodule')
-kept[end:end] = links
-open(out, 'w').write('\n'.join(kept) + '\n')
-print('pads abstracted: %d, cells bound: %d' % (len(links), bound))
-PY
+    # not logic: tools/placed_netlist.py replaces each cell with the wire
+    # between the pad and the fabric side, binds the open ICESTORM_LC inputs,
+    # and refuses a pad whose PIN_TYPE would not survive that replacement.
+    python3 ../../tools/placed_netlist.py \
+        "$D/tagma_demo_top_placed_raw.v" "$D/tagma_demo_top_placed.v"
 
     # The cell model reads its inputs with ===, which Verilator refuses on a
     # module port. Only the cells the netlist instantiates are kept: the model

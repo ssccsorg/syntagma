@@ -132,7 +132,7 @@ ASC_LINT = -Wno-IMPLICIT -Wno-PINMISSING -Wno-UNUSEDSIGNAL -Wno-TIMESCALEMOD -Wn
 $(OBJ_DIR):
 	mkdir -p $@
 
-.PHONY: all sim sim-golden sim-pipe sim-trace sim-trace-demo sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-anchor anchor-fixtures sim-pnr sim-pnr-lp384 pnr board-verify golden-export golden-check gatesim gatesim-compose gatesim-dist equiv synth coverage coverage-summary report visuals visuals-stack check clean
+.PHONY: all sim sim-golden sim-pipe sim-trace sim-trace-demo sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-anchor anchor-fixtures sim-pnr sim-pnr-lp384 pnr board-verify golden-export golden-check pad-check gatesim gatesim-compose gatesim-dist equiv synth coverage coverage-summary report visuals visuals-stack check clean
 
 all: check
 
@@ -310,6 +310,9 @@ golden-export:
 golden-check:
 	python3 tools/check_golden_anchors.py
 
+pad-check:
+	python3 -m unittest discover -s tests -p 'test_*.py'
+
 gatesim: golden-export synth | $(OBJ_DIR)
 	@echo "--- verilator: tb_gatesim (gate netlist) ---"
 	@$(VERILATE) -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN -Wno-TIMESCALEMOD -Wno-DECLFILENAME -DGOLDEN_CHECK synth/yosys/out/tagma_decoder_gates.v $(TB) -o tb_gatesim \
@@ -399,7 +402,7 @@ visuals-print:
 .NOTPARALLEL:
 
 # The list is serial for the same reason.
-check: sim sim-golden sim-pipe sim-anchor sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo sim-pnr sim-pnr-lp384 golden-check gatesim gatesim-compose gatesim-dist equiv synth
+check: sim sim-golden sim-pipe sim-anchor sim-store sim-compose sim-compose-golden sim-dist sim-dist-golden sim-demo pad-check sim-pnr sim-pnr-lp384 golden-check gatesim gatesim-compose gatesim-dist equiv synth
 
 coverage: check coverage-summary
 
